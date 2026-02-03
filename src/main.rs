@@ -18,23 +18,25 @@ struct Args {
     desktop: Option<PathBuf>,
 }
 
-fn main() -> Result<()> {
-    let args = Args::parse();
+/// Resolves and validates the desktop path from an optional custom path.
+/// Falls back to the system desktop directory if no custom path is provided.
+fn resolve_desktop_path(custom_path: Option<PathBuf>) -> Result<PathBuf> {
+    let path = custom_path
+        .or_else(dirs::desktop_dir)
+        .context("Could not find Desktop directory")?;
 
-    // Determine desktop path
-    let desktop_path = match args.desktop {
-        Some(path) => path,
-        None => dirs::desktop_dir().context("Could not find Desktop directory")?,
-    };
-
-    // Validate desktop path exists
-    if !desktop_path.exists() {
-        anyhow::bail!("Desktop path does not exist: {}", desktop_path.display());
+    if !path.exists() {
+        anyhow::bail!("Desktop path does not exist: {}", path.display());
     }
-
-    if !desktop_path.is_dir() {
-        anyhow::bail!("Desktop path is not a directory: {}", desktop_path.display());
+    if !path.is_dir() {
+        anyhow::bail!("Desktop path is not a directory: {}", path.display());
     }
+    Ok(path)
+}
+
+/// Main application logic separated from argument parsing for testability.
+fn run(args: Args) -> Result<()> {
+    let desktop_path = resolve_desktop_path(args.desktop)?;
 
     println!("Scanning for screenshots in: {}", desktop_path.display());
 
@@ -79,10 +81,19 @@ fn main() -> Result<()> {
     let script_path = script::create_script(&files_to_delete)
         .context("Failed to create cleanup script")?;
 
-    println!("\nCleanup script created: {}", script_path.display());
-    println!("Files marked for deletion: {}", files_to_delete.len());
-    println!("\nTo execute the cleanup, run:");
-    println!("  bash {}", script_path.display());
+    println!(
+        "\nCleanup script created: {}\n\
+         Files marked for deletion: {}\n\n\
+         To execute the cleanup, run:\n  bash {}",
+        script_path.display(),
+        files_to_delete.len(),
+        script_path.display()
+    );
 
     Ok(())
+}
+
+fn main() -> Result<()> {
+    let args = Args::parse();
+    run(args)
 }
