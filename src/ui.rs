@@ -15,9 +15,18 @@ use ratatui::{
 };
 use ratatui_image::{picker::Picker, protocol::StatefulProtocol, StatefulImage};
 use std::io::{self, Stdout};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const IMAGE_DISPLAY_SIZE: u32 = 200;
+const MAX_DISPLAYED_IMAGES: usize = 5;
+
+/// State for displaying a group of duplicate files
+struct GroupDisplayState<'a> {
+    group: &'a [PathBuf],
+    images: &'a mut [Option<StatefulProtocol>],
+    current_index: usize,
+    total_groups: usize,
+}
 
 /// User decision for a duplicate group
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -75,8 +84,13 @@ fn run_ui_loop(
         }
 
         // Display the group and get user decision
-        let decision =
-            display_group(terminal, &group, &mut images, group_index + 1, total_groups)?;
+        let mut state = GroupDisplayState {
+            group: &group,
+            images: &mut images,
+            current_index: group_index + 1,
+            total_groups,
+        };
+        let decision = display_group(terminal, &mut state)?;
 
         match decision {
             GroupDecision::DeleteAll => {
@@ -95,7 +109,7 @@ fn run_ui_loop(
     Ok(files_to_delete)
 }
 
-fn load_and_resize_image(path: &PathBuf, picker: &mut Picker) -> Result<StatefulProtocol> {
+fn load_and_resize_image(path: &Path, picker: &mut Picker) -> Result<StatefulProtocol> {
     let img =
         image::open(path).with_context(|| format!("Failed to open image: {}", path.display()))?;
 
@@ -110,38 +124,29 @@ fn load_and_resize_image(path: &PathBuf, picker: &mut Picker) -> Result<Stateful
 
 fn display_group(
     terminal: &mut Terminal<CrosstermBackend<Stdout>>,
-    group: &[PathBuf],
-    images: &mut [Option<StatefulProtocol>],
-    current: usize,
-    total: usize,
+    state: &mut GroupDisplayState<'_>,
 ) -> Result<GroupDecision> {
     loop {
         terminal.draw(|frame| {
-            render_group(frame, group, images, current, total);
+            render_group(frame, state);
         })?;
 
-        if let Event::Key(key) = event::read().context("Failed to read event")? {
-            if key.kind == KeyEventKind::Press {
-                match key.code {
-                    KeyCode::Char('y') | KeyCode::Char('Y') => return Ok(GroupDecision::DeleteAll),
-                    KeyCode::Char('n') | KeyCode::Char('N') => return Ok(GroupDecision::Skip),
-                    KeyCode::Char('c') | KeyCode::Char('C') | KeyCode::Esc => {
-                        return Ok(GroupDecision::Cancel)
-                    }
-                    _ => {}
+        if let Event::Key(key) = event::read().context("Failed to read event")?
+            && key.kind == KeyEventKind::Press
+        {
+            match key.code {
+                KeyCode::Char('y') | KeyCode::Char('Y') => return Ok(GroupDecision::DeleteAll),
+                KeyCode::Char('n') | KeyCode::Char('N') => return Ok(GroupDecision::Skip),
+                KeyCode::Char('c') | KeyCode::Char('C') | KeyCode::Esc => {
+                    return Ok(GroupDecision::Cancel)
                 }
+                _ => {}
             }
         }
     }
 }
 
-fn render_group(
-    frame: &mut Frame,
-    group: &[PathBuf],
-    images: &mut [Option<StatefulProtocol>],
-    current: usize,
-    total: usize,
-) {
+fn render_group(frame: &mut Frame, state: &mut GroupDisplayState<'_>) {
     let area = frame.area();
 
     // Main layout: images area at top, file list in middle, prompt at bottom
@@ -156,16 +161,19 @@ fn render_group(
         .split(area);
 
     // Title block
-    let title = format!(" Duplicate Group {}/{} ", current, total);
+    let title = format!(
+        " Duplicate Group {}/{} ",
+        state.current_index, state.total_groups
+    );
     let images_block = Block::default().title(title).borders(Borders::ALL);
     let images_inner = images_block.inner(chunks[0]);
     frame.render_widget(images_block, chunks[0]);
 
     // Render images side by side
-    render_images(frame, images_inner, images);
+    render_images(frame, images_inner, state.images);
 
     // File list
-    let file_items: Vec<ListItem> = group
+    let file_items: Vec<ListItem> = state.group
         .iter()
         .enumerate()
         .map(|(i, path)| {
@@ -218,7 +226,7 @@ fn render_images(frame: &mut Frame, area: Rect, images: &mut [Option<StatefulPro
     }
 
     // Calculate width for each image
-    let image_count = images.len().min(5); // Limit to 5 images displayed
+    let image_count = images.len().min(MAX_DISPLAYED_IMAGES);
     let image_width = (area.width / image_count as u16).saturating_sub(1);
 
     if image_width < 5 {
