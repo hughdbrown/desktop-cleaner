@@ -1,0 +1,22 @@
+[package]
+name = "desktop-cleaner"
+version = "1.1.1"
+edition = "2024"
+description = "A CLI tool to find and clean duplicate screenshots on macOS Desktop"
+authors = ["Hugh Brown"]
+license = "MIT"
+
+[dependencies]
+anyhow = "1.0"
+clap = { version = "4", features = ["derive"] }
+crossterm = "0.28"
+dirs = "5"
+glob = "0.3"
+image = "0.25"
+ratatui = "0.29"
+ratatui-image = "3"
+sha1 = "0.10"
+tempfile = "3"
+
+[dev-dependencies]
+tempfile = "3"
