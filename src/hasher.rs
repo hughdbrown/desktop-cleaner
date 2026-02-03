@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+use rayon::prelude::*;
 use sha1::{Digest, Sha1};
 use std::collections::HashMap;
 use std::fs::File;
@@ -25,18 +26,26 @@ pub fn hash_file(path: &Path) -> Result<String> {
 ///
 /// Returns a HashMap where keys are SHA1 hashes and values are vectors of paths
 /// that have that hash. Only groups with 2 or more files (duplicates) are included.
+///
+/// File hashing is performed in parallel using rayon for better performance
+/// on systems with multiple cores.
 pub fn group_by_hash(files: Vec<PathBuf>) -> Result<HashMap<String, Vec<PathBuf>>> {
-    let mut groups: HashMap<String, Vec<PathBuf>> = HashMap::new();
-
-    for path in files {
-        match hash_file(&path) {
-            Ok(hash) => {
-                groups.entry(hash).or_default().push(path);
-            }
+    // Hash files in parallel, collecting results as (path, hash) pairs
+    let hashed: Vec<(PathBuf, String)> = files
+        .into_par_iter()
+        .filter_map(|path| match hash_file(&path) {
+            Ok(hash) => Some((path, hash)),
             Err(e) => {
                 eprintln!("Warning: skipping {}: {}", path.display(), e);
+                None
             }
-        }
+        })
+        .collect();
+
+    // Group by hash (sequential since HashMap is not thread-safe)
+    let mut groups: HashMap<String, Vec<PathBuf>> = HashMap::new();
+    for (path, hash) in hashed {
+        groups.entry(hash).or_default().push(path);
     }
 
     // Filter to only groups with duplicates (2+ files)
