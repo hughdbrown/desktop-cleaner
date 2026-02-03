@@ -12,8 +12,8 @@ pub fn find_screenshots(desktop_path: &Path) -> Result<Vec<PathBuf>> {
 
     let paths: Vec<PathBuf> = glob::glob(pattern_str)
         .context("Failed to read glob pattern")?
-        .filter_map(|entry| entry.ok())
-        .collect();
+        .collect::<Result<Vec<_>, _>>()
+        .context("Failed to read directory entry")?;
 
     Ok(paths)
 }
@@ -23,6 +23,10 @@ mod tests {
     use super::*;
     use std::fs::File;
     use tempfile::TempDir;
+
+    fn touch(dir: &Path, name: &str) {
+        File::create(dir.join(name)).expect("Failed to create test file");
+    }
 
     #[test]
     fn test_find_screenshots_empty_dir() {
@@ -36,10 +40,8 @@ mod tests {
         let temp_dir = TempDir::new().expect("Failed to create temp dir");
 
         // Create test screenshot files
-        File::create(temp_dir.path().join("Screenshot 2024-01-01.png"))
-            .expect("Failed to create file");
-        File::create(temp_dir.path().join("Screenshot 2024-01-02.png"))
-            .expect("Failed to create file");
+        touch(temp_dir.path(), "Screenshot 2024-01-01.png");
+        touch(temp_dir.path(), "Screenshot 2024-01-02.png");
 
         let result = find_screenshots(temp_dir.path()).expect("Should succeed");
         assert_eq!(result.len(), 2);
@@ -50,10 +52,9 @@ mod tests {
         let temp_dir = TempDir::new().expect("Failed to create temp dir");
 
         // Create test files
-        File::create(temp_dir.path().join("Screenshot 2024-01-01.png"))
-            .expect("Failed to create file");
-        File::create(temp_dir.path().join("other_image.png")).expect("Failed to create file");
-        File::create(temp_dir.path().join("document.txt")).expect("Failed to create file");
+        touch(temp_dir.path(), "Screenshot 2024-01-01.png");
+        touch(temp_dir.path(), "other_image.png");
+        touch(temp_dir.path(), "document.txt");
 
         let result = find_screenshots(temp_dir.path()).expect("Should succeed");
         assert_eq!(result.len(), 1);
