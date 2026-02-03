@@ -2,10 +2,8 @@ use anyhow::{Context, Result};
 use sha1::{Digest, Sha1};
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{BufReader, Read};
+use std::io::BufReader;
 use std::path::{Path, PathBuf};
-
-const BUFFER_SIZE: usize = 8192;
 
 /// Compute the SHA1 hash of a file's contents.
 ///
@@ -15,17 +13,9 @@ pub fn hash_file(path: &Path) -> Result<String> {
         File::open(path).with_context(|| format!("Failed to open file: {}", path.display()))?;
     let mut reader = BufReader::new(file);
     let mut hasher = Sha1::new();
-    let mut buffer = [0u8; BUFFER_SIZE];
 
-    loop {
-        let bytes_read = reader
-            .read(&mut buffer)
-            .with_context(|| format!("Failed to read file: {}", path.display()))?;
-        if bytes_read == 0 {
-            break;
-        }
-        hasher.update(&buffer[..bytes_read]);
-    }
+    std::io::copy(&mut reader, &mut hasher)
+        .with_context(|| format!("Failed to read file: {}", path.display()))?;
 
     let result = hasher.finalize();
     Ok(format!("{:x}", result))
@@ -64,22 +54,22 @@ mod tests {
     use std::io::Write;
     use tempfile::TempDir;
 
+    fn create_temp_file(dir: &Path, name: &str, content: &[u8]) -> PathBuf {
+        let path = dir.join(name);
+        File::create(&path)
+            .expect("Failed to create file")
+            .write_all(content)
+            .expect("Failed to write");
+        path
+    }
+
     #[test]
     fn test_hash_file_identical_content() {
         let temp_dir = TempDir::new().expect("Failed to create temp dir");
 
-        let file1_path = temp_dir.path().join("file1.txt");
-        let file2_path = temp_dir.path().join("file2.txt");
-
         let content = b"Hello, world!";
-        File::create(&file1_path)
-            .expect("Failed to create file")
-            .write_all(content)
-            .expect("Failed to write");
-        File::create(&file2_path)
-            .expect("Failed to create file")
-            .write_all(content)
-            .expect("Failed to write");
+        let file1_path = create_temp_file(temp_dir.path(), "file1.txt", content);
+        let file2_path = create_temp_file(temp_dir.path(), "file2.txt", content);
 
         let hash1 = hash_file(&file1_path).expect("Should hash file1");
         let hash2 = hash_file(&file2_path).expect("Should hash file2");
@@ -91,17 +81,8 @@ mod tests {
     fn test_hash_file_different_content() {
         let temp_dir = TempDir::new().expect("Failed to create temp dir");
 
-        let file1_path = temp_dir.path().join("file1.txt");
-        let file2_path = temp_dir.path().join("file2.txt");
-
-        File::create(&file1_path)
-            .expect("Failed to create file")
-            .write_all(b"Hello")
-            .expect("Failed to write");
-        File::create(&file2_path)
-            .expect("Failed to create file")
-            .write_all(b"World")
-            .expect("Failed to write");
+        let file1_path = create_temp_file(temp_dir.path(), "file1.txt", b"Hello");
+        let file2_path = create_temp_file(temp_dir.path(), "file2.txt", b"World");
 
         let hash1 = hash_file(&file1_path).expect("Should hash file1");
         let hash2 = hash_file(&file2_path).expect("Should hash file2");
@@ -113,23 +94,10 @@ mod tests {
     fn test_group_by_hash_finds_duplicates() {
         let temp_dir = TempDir::new().expect("Failed to create temp dir");
 
-        let file1_path = temp_dir.path().join("file1.txt");
-        let file2_path = temp_dir.path().join("file2.txt");
-        let file3_path = temp_dir.path().join("file3.txt");
-
         let duplicate_content = b"Duplicate content";
-        File::create(&file1_path)
-            .expect("Failed to create file")
-            .write_all(duplicate_content)
-            .expect("Failed to write");
-        File::create(&file2_path)
-            .expect("Failed to create file")
-            .write_all(duplicate_content)
-            .expect("Failed to write");
-        File::create(&file3_path)
-            .expect("Failed to create file")
-            .write_all(b"Unique content")
-            .expect("Failed to write");
+        let file1_path = create_temp_file(temp_dir.path(), "file1.txt", duplicate_content);
+        let file2_path = create_temp_file(temp_dir.path(), "file2.txt", duplicate_content);
+        let file3_path = create_temp_file(temp_dir.path(), "file3.txt", b"Unique content");
 
         let files = vec![file1_path.clone(), file2_path.clone(), file3_path];
         let groups = group_by_hash(files).expect("Should group files");
@@ -145,17 +113,8 @@ mod tests {
     fn test_group_by_hash_no_duplicates() {
         let temp_dir = TempDir::new().expect("Failed to create temp dir");
 
-        let file1_path = temp_dir.path().join("file1.txt");
-        let file2_path = temp_dir.path().join("file2.txt");
-
-        File::create(&file1_path)
-            .expect("Failed to create file")
-            .write_all(b"Content 1")
-            .expect("Failed to write");
-        File::create(&file2_path)
-            .expect("Failed to create file")
-            .write_all(b"Content 2")
-            .expect("Failed to write");
+        let file1_path = create_temp_file(temp_dir.path(), "file1.txt", b"Content 1");
+        let file2_path = create_temp_file(temp_dir.path(), "file2.txt", b"Content 2");
 
         let files = vec![file1_path, file2_path];
         let groups = group_by_hash(files).expect("Should group files");
